@@ -14,6 +14,10 @@ By default, the API downloads and caches the 53.2 MB `Pakistani_Trafic_V2.pt` ch
 ## Make/model recognition
 Set `PAKISTAN_MAKE_MODEL_WEIGHTS` to a compatible Ultralytics classification checkpoint. The pipeline classifies car crops, aggregates predictions per tracked vehicle and applies `MAKE_MODEL_MIN_CONFIDENCE` (default 0.55). Without a classifier, make/model is `Unknown`, not a guessed label. The PakVehicle-Net dataset on Hugging Face describes 48 Pakistani car make/model classes plus Unknown, but its license is CC BY-NC 4.0 and the dataset page requires access approval; verify rights and intended use before training or commercial deployment.
 
+## Fine-tuning workflow
+
+Extract representative frames for annotation with `python backend/scripts/extract_video_frames.py input.mp4 --output dataset_frames --every-seconds 1.5`. Build a labelled classification dataset with `train/<class-name>/` and `val/<class-name>/` folders, then run `python backend/scripts/train_make_model.py --data path/to/dataset --epochs 35 --device cpu`. Review per-class precision/recall and a separate held-out Pakistani clip set before setting the resulting `best.pt` as `PAKISTAN_MAKE_MODEL_WEIGHTS`. Do not put adjacent frames from the same source clip in both train and validation splits; that causes leakage and inflated scores.
+
 ## Colour recognition
 Colour is currently an HSV body-region heuristic with track-level voting. It is not a calibrated probability and can be affected by night lighting, shadows, reflections, tinted windows and camera white balance. Validate it on representative local clips before relying on it.
 
