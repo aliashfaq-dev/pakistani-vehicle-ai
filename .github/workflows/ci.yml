@@ -12,8 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r requirements.txt
-        working-directory: backend
+      - run: pip install numpy opencv-python-headless pytest
       - run: python -m compileall -q app
         working-directory: backend
       - run: pytest -q
