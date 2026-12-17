@@ -183,7 +183,7 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
     detector_name = "Pakistani Traffic YOLO checkpoint" if _PAKISTANI_DETECTOR else "YOLOv8n COCO fallback"
     payload = {"job_id": job_id, "video": {"frames": frame_index, "fps": round(fps, 2), "width": width, "height": height, "duration_seconds": round(frame_index / fps, 2)}, "summary": {"unique_vehicles": len(vehicles), "by_type": dict(by_type)}, "vehicles": vehicles, "model_notes": ["Detector: " + detector_name, "Make/model classifier: " + ("configured" if classifier is not None else "not configured"), "PakVehicle-Net dataset is CC BY-NC 4.0; verify usage rights before training or commercial use.", "Colour is a heuristic estimate, not a calibrated probability."]}
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    fields = ["track_id", "type", "colour", "make", "model", "make_model_confidence", "frames_seen", "max_detector_confidence"]
+    fields = ["track_id", "type", "type_confidence", "colour", "colour_confidence", "make", "model", "make_model_confidence", "frames_seen", "max_detector_confidence"]
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         output = csv.DictWriter(handle, fieldnames=fields); output.writeheader()
         output.writerows([{field: row.get(field, "") for field in fields} for row in vehicles])
