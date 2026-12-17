@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -13,13 +14,38 @@ from ultralytics import YOLO
 
 _DETECTOR = None
 _CLASSIFIER = None
-VEHICLE_NAMES = {"car", "motorcycle", "motorbike", "bike", "bus", "truck", "van", "rickshaw", "auto", "auto-rickshaw", "chingchi", "three-wheeler", "3-wheeler", "htv", "ltv", "bicycle", "scooter"}
+_PAKISTANI_DETECTOR = False
+PAKISTANI_WEIGHTS_URL = "https://huggingface.co/Murtazakhanpro/object-detections-model/resolve/main/Pakistani_Trafic_V2.pt"
+VEHICLE_NAMES = {"car", "cars", "motorcycle", "motorcycles", "motorbike", "bike", "bikes", "bus", "buses", "truck", "trucks", "van", "vans", "rickshaw", "rickshaws", "auto", "auto-rickshaw", "chingchi", "three-wheeler", "3-wheeler", "htv", "ltv", "bicycle", "scooter", "pickup"}
+NON_VEHICLE_NAMES = {"person", "pedestrian", "pedestrians", "human", "people"}
 
 
 def load_detector() -> YOLO:
-    global _DETECTOR
-    if _DETECTOR is None:
-        _DETECTOR = YOLO(os.getenv("PAKISTAN_VEHICLE_WEIGHTS") or "yolov8n.pt")
+    global _DETECTOR, _PAKISTANI_DETECTOR
+    if _DETECTOR is not None:
+        return _DETECTOR
+    configured = os.getenv("PAKISTAN_VEHICLE_WEIGHTS", "").strip()
+    if configured:
+        _DETECTOR = YOLO(configured)
+        _PAKISTANI_DETECTOR = True
+        return _DETECTOR
+    model_dir = Path(os.getenv("MODEL_DIR", Path(__file__).resolve().parents[1] / "models"))
+    model_dir.mkdir(parents=True, exist_ok=True)
+    local_weights = model_dir / "Pakistani_Trafic_V2.pt"
+    if not local_weights.exists():
+        try:
+            request = urllib.request.Request(PAKISTANI_WEIGHTS_URL, headers={"User-Agent": "PakistaniVehicleAI/0.1"})
+            with urllib.request.urlopen(request, timeout=90) as response, local_weights.open("wb") as target:
+                while chunk := response.read(1024 * 1024):
+                    target.write(chunk)
+        except Exception:
+            local_weights.unlink(missing_ok=True)
+    if local_weights.exists() and local_weights.stat().st_size > 1_000_000:
+        _DETECTOR = YOLO(str(local_weights))
+        _PAKISTANI_DETECTOR = True
+    else:
+        _DETECTOR = YOLO("yolov8n.pt")
+        _PAKISTANI_DETECTOR = False
     return _DETECTOR
 
 
@@ -31,6 +57,12 @@ def load_classifier() -> YOLO | None:
     if _CLASSIFIER is None:
         _CLASSIFIER = YOLO(weights)
     return _CLASSIFIER
+
+
+def normalise_type(label: str) -> str:
+    value = label.lower().replace("_", "-").strip()
+    aliases = {"cars": "car", "motorcycles": "motorcycle", "bikes": "motorcycle", "motorbike": "motorcycle", "buses": "bus", "trucks": "truck", "vans": "van", "rickshaws": "rickshaw", "auto-rickshaw": "rickshaw", "three-wheeler": "rickshaw", "3-wheeler": "rickshaw", "chingchi": "rickshaw", "htv": "truck", "ltv": "van", "pickup": "truck", "bicycle": "bicycle", "scooter": "motorcycle"}
+    return aliases.get(value, value)
 
 
 def estimate_colour(crop: np.ndarray) -> tuple[str, float]:
@@ -82,11 +114,9 @@ def classify_car(crop: np.ndarray) -> tuple[str, float]:
 
 
 def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.35, sample_every: int = 3) -> dict[str, Any]:
-    model = load_detector()
-    classifier = load_classifier()
+    model = load_detector(); classifier = load_classifier()
     cap = cv2.VideoCapture(str(source))
-    if not cap.isOpened():
-        raise ValueError("Video could not be decoded")
+    if not cap.isOpened(): raise ValueError("Video could not be decoded")
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)); height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     if width <= 0 or height <= 0:
@@ -94,8 +124,9 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
     output_dir.mkdir(parents=True, exist_ok=True)
     annotated = output_dir / f"{job_id}_annotated.mp4"
     writer = cv2.VideoWriter(str(annotated), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
-    tracks: dict[str, dict[str, Any]] = {}
-    frame_index = 0
+    if not writer.isOpened():
+        cap.release(); raise ValueError("Could not create annotated video writer")
+    tracks: dict[str, dict[str, Any]] = {}; frame_index = 0
     try:
         while True:
             ok, frame = cap.read()
@@ -108,8 +139,10 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
                     boxes = result.boxes
                     for index in range(len(boxes)):
                         class_id = int(boxes.cls[index].item())
-                        label = str(result.names.get(class_id, class_id)).lower().replace("_", "-")
-                        if label not in VEHICLE_NAMES: continue
+                        raw_label = str(result.names.get(class_id, class_id)).lower().replace("_", "-")
+                        if raw_label in NON_VEHICLE_NAMES: continue
+                        if not _PAKISTANI_DETECTOR and raw_label not in VEHICLE_NAMES: continue
+                        label = normalise_type(raw_label)
                         x1, y1, x2, y2 = boxes.xyxy[index].cpu().numpy().astype(int).tolist()
                         x1, y1 = max(0, x1), max(0, y1); x2, y2 = min(width, x2), min(height, y2)
                         if x2 <= x1 or y2 <= y1: continue
@@ -144,7 +177,8 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
     vehicles.sort(key=lambda row: row["track_id"])
     json_path = output_dir / f"{job_id}_results.json"; csv_path = output_dir / f"{job_id}_results.csv"
     by_type = Counter(row["type"] for row in vehicles)
-    payload = {"job_id": job_id, "video": {"frames": frame_index, "fps": round(fps, 2), "width": width, "height": height, "duration_seconds": round(frame_index / fps, 2)}, "summary": {"unique_vehicles": len(vehicles), "by_type": dict(by_type)}, "vehicles": vehicles, "model_notes": ["Detector checkpoint: " + (os.getenv("PAKISTAN_VEHICLE_WEIGHTS") or "YOLOv8n COCO baseline"), "Make/model classifier: " + ("configured" if classifier is not None else "not configured"), "Pakistani car classification dataset PakVehicle-Net is CC BY-NC 4.0; verify usage rights before training or commercial use.", "Colour is a heuristic estimate, not a calibrated probability."]}
+    detector_name = "Pakistani Traffic YOLO checkpoint" if _PAKISTANI_DETECTOR else "YOLOv8n COCO fallback"
+    payload = {"job_id": job_id, "video": {"frames": frame_index, "fps": round(fps, 2), "width": width, "height": height, "duration_seconds": round(frame_index / fps, 2)}, "summary": {"unique_vehicles": len(vehicles), "by_type": dict(by_type)}, "vehicles": vehicles, "model_notes": ["Detector: " + detector_name, "Make/model classifier: " + ("configured" if classifier is not None else "not configured"), "PakVehicle-Net dataset is CC BY-NC 4.0; verify usage rights before training or commercial use.", "Colour is a heuristic estimate, not a calibrated probability."]}
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     fields = ["track_id", "type", "colour", "make", "model", "make_model_confidence", "frames_seen", "max_detector_confidence"]
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
