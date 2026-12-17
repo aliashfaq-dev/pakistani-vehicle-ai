@@ -107,7 +107,7 @@ def classify_car(crop: np.ndarray) -> tuple[str, float]:
         return "Unknown", 0.0
     index = int(prediction.probs.top1)
     confidence = float(prediction.probs.top1conf.item())
-    label = str(prediction.names.get(index, "Unknown")).replace("_", " ").strip()
+    label = str(prediction.names.get(index, "Unknown")).replace("_", " ").replace("-", " ").strip()
     threshold = float(os.getenv("MAKE_MODEL_MIN_CONFIDENCE", "0.55"))
     if confidence < threshold or label.lower() == "unknown":
         return "Unknown", round(confidence, 3)
@@ -149,10 +149,10 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
                     key = str(track_id); crop = frame[y1:y2, x1:x2]
                     colour, colour_score = estimate_colour(crop)
                     model_label, model_score = classify_car(crop) if classifier is not None and label == "car" else ("Unknown", 0.0)
-                    item = tracks.setdefault(key, {"track_id": track_id, "types": [], "colours": [], "colour_scores": [], "model_votes": [], "model_scores": [], "first_frame": frame_index, "last_frame": frame_index, "frames_seen": 0, "max_detector_confidence": 0.0})
+                    item = tracks.setdefault(key, {"track_id": track_id, "types": [], "colour_predictions": [], "model_predictions": [], "first_frame": frame_index, "last_frame": frame_index, "frames_seen": 0, "max_detector_confidence": 0.0})
                     item["types"].append(label)
-                    if colour != "Unknown": item["colours"].append(colour); item["colour_scores"].append(colour_score)
-                    if model_label != "Unknown": item["model_votes"].append(model_label); item["model_scores"].append(model_score)
+                    if colour != "Unknown": item["colour_predictions"].append((colour, colour_score))
+                    if model_label != "Unknown": item["model_predictions"].append((model_label, model_score))
                     item["last_frame"] = frame_index; item["frames_seen"] += 1
                     item["max_detector_confidence"] = max(item["max_detector_confidence"], float(boxes.conf[index].item()))
             writer.write(rendered); frame_index += 1
@@ -160,16 +160,20 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
         cap.release(); writer.release()
     vehicles = []
     for item in tracks.values():
-        type_votes = Counter(item.pop("types")); colour_votes = Counter(item.pop("colours")); colour_scores = item.pop("colour_scores")
-        model_votes = Counter(item.pop("model_votes")); model_scores = item.pop("model_scores")
+        type_votes = Counter(item.pop("types"))
+        colour_predictions = item.pop("colour_predictions")
+        model_predictions = item.pop("model_predictions")
+        colour_votes = Counter(label for label, _ in colour_predictions)
+        model_votes = Counter(label for label, _ in model_predictions)
         item["type"] = type_votes.most_common(1)[0][0] if type_votes else "Unknown"
         item["colour"] = colour_votes.most_common(1)[0][0] if colour_votes else "Unknown"
-        item["colour_confidence"] = round(float(np.mean(colour_scores)), 2) if colour_scores else 0.0
+        item["colour_confidence"] = round(float(np.mean([score for label, score in colour_predictions if label == item["colour"]])), 2) if colour_predictions and item["colour"] != "Unknown" else 0.0
+        item["type_confidence"] = round(type_votes.most_common(1)[0][1] / max(sum(type_votes.values()), 1), 3) if type_votes else 0.0
         chosen = model_votes.most_common(1)[0][0] if model_votes else "Unknown"
         item["make_model"] = chosen
         item["make"] = chosen.split(" ")[0] if chosen != "Unknown" else "Unknown"
         item["model"] = " ".join(chosen.split(" ")[1:]) if chosen != "Unknown" else "Unknown"
-        item["make_model_confidence"] = round(float(np.mean(model_scores)), 3) if model_scores and chosen != "Unknown" else 0.0
+        item["make_model_confidence"] = round(float(np.mean([score for label, score in model_predictions if label == chosen])), 3) if model_predictions and chosen != "Unknown" else 0.0
         item["make_model_status"] = "classifier" if chosen != "Unknown" else "unknown_or_classifier_not_configured"
         item["max_detector_confidence"] = round(item["max_detector_confidence"], 3)
         vehicles.append(item)
