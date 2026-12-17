@@ -10,7 +10,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
 
 _DETECTOR = None
 _CLASSIFIER = None
@@ -20,7 +19,8 @@ VEHICLE_NAMES = {"car", "cars", "motorcycle", "motorcycles", "motorbike", "bike"
 NON_VEHICLE_NAMES = {"person", "pedestrian", "pedestrians", "human", "people"}
 
 
-def load_detector() -> YOLO:
+def load_detector():
+    from ultralytics import YOLO
     global _DETECTOR, _PAKISTANI_DETECTOR
     if _DETECTOR is not None:
         return _DETECTOR
@@ -49,7 +49,8 @@ def load_detector() -> YOLO:
     return _DETECTOR
 
 
-def load_classifier() -> YOLO | None:
+def load_classifier():
+    from ultralytics import YOLO
     global _CLASSIFIER
     weights = os.getenv("PAKISTAN_MAKE_MODEL_WEIGHTS", "").strip()
     if not weights:
