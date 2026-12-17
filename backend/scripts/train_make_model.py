@@ -20,8 +20,8 @@ def main() -> None:
     if not (data / "train").is_dir() or not (data / "val").is_dir():
         raise SystemExit("Dataset must contain train/<class>/ and val/<class>/ directories.")
     model = YOLO(args.model)
-    result = model.train(data=str(data), epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=args.device or None, project="runs/classify", name=args.name, patience=8, plots=True)
-    best = Path(result.save_dir) / "weights" / "best.pt"
+    model.train(data=str(data), epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=args.device or None, project="runs/classify", name=args.name, exist_ok=True, patience=8, plots=True)
+    best = Path("runs/classify") / args.name / "weights" / "best.pt"
     print(f"Training finished. Best checkpoint: {best}")
     print("Set PAKISTAN_MAKE_MODEL_WEIGHTS to this checkpoint path in the API environment after reviewing validation results.")
 
