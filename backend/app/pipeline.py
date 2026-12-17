@@ -131,31 +131,29 @@ def analyze_video(source: Path, output_dir: Path, job_id: str, conf: float = 0.3
         while True:
             ok, frame = cap.read()
             if not ok: break
-            rendered = frame
-            if frame_index % sample_every == 0:
-                result = model.track(frame, persist=True, tracker="bytetrack.yaml", conf=conf, verbose=False)[0]
-                rendered = result.plot()
-                if result.boxes is not None:
-                    boxes = result.boxes
-                    for index in range(len(boxes)):
-                        class_id = int(boxes.cls[index].item())
-                        raw_label = str(result.names.get(class_id, class_id)).lower().replace("_", "-")
-                        if raw_label in NON_VEHICLE_NAMES: continue
-                        if not _PAKISTANI_DETECTOR and raw_label not in VEHICLE_NAMES: continue
-                        label = normalise_type(raw_label)
-                        x1, y1, x2, y2 = boxes.xyxy[index].cpu().numpy().astype(int).tolist()
-                        x1, y1 = max(0, x1), max(0, y1); x2, y2 = min(width, x2), min(height, y2)
-                        if x2 <= x1 or y2 <= y1: continue
-                        track_id = int(boxes.id[index].item()) if boxes.id is not None else frame_index * 10000 + index
-                        key = str(track_id); crop = frame[y1:y2, x1:x2]
-                        colour, colour_score = estimate_colour(crop)
-                        model_label, model_score = classify_car(crop) if classifier is not None and label == "car" else ("Unknown", 0.0)
-                        item = tracks.setdefault(key, {"track_id": track_id, "types": [], "colours": [], "colour_scores": [], "model_votes": [], "model_scores": [], "first_frame": frame_index, "last_frame": frame_index, "frames_seen": 0, "max_detector_confidence": 0.0})
-                        item["types"].append(label)
-                        if colour != "Unknown": item["colours"].append(colour); item["colour_scores"].append(colour_score)
-                        if model_label != "Unknown": item["model_votes"].append(model_label); item["model_scores"].append(model_score)
-                        item["last_frame"] = frame_index; item["frames_seen"] += 1
-                        item["max_detector_confidence"] = max(item["max_detector_confidence"], float(boxes.conf[index].item()))
+            result = model.track(frame, persist=True, tracker="bytetrack.yaml", conf=conf, verbose=False)[0]
+            rendered = result.plot()
+            if frame_index % sample_every == 0 and result.boxes is not None:
+                boxes = result.boxes
+                for index in range(len(boxes)):
+                    class_id = int(boxes.cls[index].item())
+                    raw_label = str(result.names.get(class_id, class_id)).lower().replace("_", "-")
+                    if raw_label in NON_VEHICLE_NAMES: continue
+                    if not _PAKISTANI_DETECTOR and raw_label not in VEHICLE_NAMES: continue
+                    label = normalise_type(raw_label)
+                    x1, y1, x2, y2 = boxes.xyxy[index].cpu().numpy().astype(int).tolist()
+                    x1, y1 = max(0, x1), max(0, y1); x2, y2 = min(width, x2), min(height, y2)
+                    if x2 <= x1 or y2 <= y1: continue
+                    track_id = int(boxes.id[index].item()) if boxes.id is not None else frame_index * 10000 + index
+                    key = str(track_id); crop = frame[y1:y2, x1:x2]
+                    colour, colour_score = estimate_colour(crop)
+                    model_label, model_score = classify_car(crop) if classifier is not None and label == "car" else ("Unknown", 0.0)
+                    item = tracks.setdefault(key, {"track_id": track_id, "types": [], "colours": [], "colour_scores": [], "model_votes": [], "model_scores": [], "first_frame": frame_index, "last_frame": frame_index, "frames_seen": 0, "max_detector_confidence": 0.0})
+                    item["types"].append(label)
+                    if colour != "Unknown": item["colours"].append(colour); item["colour_scores"].append(colour_score)
+                    if model_label != "Unknown": item["model_votes"].append(model_label); item["model_scores"].append(model_score)
+                    item["last_frame"] = frame_index; item["frames_seen"] += 1
+                    item["max_detector_confidence"] = max(item["max_detector_confidence"], float(boxes.conf[index].item()))
             writer.write(rendered); frame_index += 1
     finally:
         cap.release(); writer.release()
